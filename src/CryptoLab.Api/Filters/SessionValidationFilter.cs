@@ -1,30 +1,37 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+
 namespace CryptoLab.Api.Filters;
 
-public class SessionValidationFilter : IEndpointFilter
+public class SessionValidationFilter : IAsyncActionFilter
 {
     private readonly SessionStorage _sessions;
 
     public SessionValidationFilter(SessionStorage sessions) => _sessions = sessions;
 
-    public async ValueTask<object?> InvokeAsync(
-        EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
-        var request = context.HttpContext.Request;
+        var sessionId = context.HttpContext.Request.Headers["x-session-id"].ToString();
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            context.Result = new BadRequestObjectResult("x-session-id is required");
+            return;
+        }
 
-        if (!request.Headers.TryGetValue("x-session-id", out var header)
-            || string.IsNullOrWhiteSpace(header))
-            return Results.BadRequest("x-session-id is required");
-
-        var session = _sessions.GetSession(header.ToString());
+        var session = _sessions.GetSession(sessionId);
         if (session is null)
-            return Results.NotFound("Session not found");
+        {
+            context.Result = new NotFoundObjectResult("Session not found");
+            return;
+        }
 
         if (session.ExpiredAt <= DateTime.UtcNow)
         {
-            session.IsValid = false;
-            return Results.StatusCode(440);
+            session.IsValid = false;                          // позначити як невалідну
+            context.Result = new StatusCodeResult(440);       // код з завдання
+            return;
         }
 
-        return await next(context);
+        await next();   // сесія жива: виконується метод контролера
     }
 }
