@@ -5,3 +5,13 @@
 .form input { flex: 1; padding: 6px; }
 table { width: 100%; border-collapse: collapse; }
 th, td { border: 1px solid #aaa; padding: 6px; text-align: left; }
+
+.page.wide { max-width: 1000px; }
+.top { display: flex; justify-content: space-between; align-items: center; }
+.btn { display: inline-block; padding: 6px 12px; border: 1px solid #888; border-radius: 4px; text-decoration: none; color: inherit; }
+.panel { margin-top: 24px; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; }
+.entry { border: 1px solid #ccc; padding: 6px 10px; margin: 6px 0; border-radius: 4px; }
+.entry pre { background: #f5f5f5; padding: 6px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.ok { color: green; }
+.bad { color: crimson; }

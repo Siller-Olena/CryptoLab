@@ -1,120 +1,139 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import "./App.css";
+import ExchangePanel from "./ExchangePanel";
+import { initKeycloak, keycloak, login, logout, register, userName } from "./keycloak";
+import { loadSessions, sendSecureMessage } from "./secure";
 
-const API = (window.APP_CONFIG && window.APP_CONFIG.apiUrl) || "/api";
+// Публічна сторінка "/": кнопки реєстрації та входу
+function PublicPage({ authenticated }) {
+  return (
+    <div className="page">
+      <h1>CryptoLab</h1>
+      <p>Публічна сторінка. Захищений обмін повідомленнями доступний після входу.</p>
+      {authenticated ? (
+        <>
+          <p>
+            Користувач: <b>{userName()}</b> <button onClick={logout}>Вийти</button>
+          </p>
+          <a href="/app" className="btn">Відкрити застосунок</a>
+        </>
+      ) : (
+        <div className="form">
+          <button onClick={register}>Зареєструватися</button>
+          <button onClick={login}>Увійти</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
-export default function App() {
-  const [keys, setKeys] = useState([]);
-  const [name, setName] = useState("");
-  const [editId, setEditId] = useState(null);
+// Сторінка автентифікованого користувача "/app"
+function AppPage() {
+  const [text, setText] = useState("");
+  const [reply, setReply] = useState("");
   const [error, setError] = useState("");
+  const [sessions, setSessions] = useState([]);
   const [busy, setBusy] = useState(false);
 
-  const request = async (path, options) => {
-    const r = await fetch(`${API}${path}`, options);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.status === 204 ? null : r.json();
-  };
-
-  const load = async () => {
+  const refresh = useCallback(async () => {
     try {
-      setKeys(await request("/keys"));
+      setSessions(await loadSessions());
       setError("");
     } catch (e) {
-      setError("Не вдалося завантажити ключі: " + e.message);
+      setError("Не вдалося завантажити сесії: " + e.message);
     }
-  };
-
-  useEffect(() => {
-    load();
   }, []);
 
-  const save = async (e) => {
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    refresh();
+  }, [refresh]);
+
+  const send = async (e) => {
     e.preventDefault();
     setBusy(true);
     try {
-      await request(editId === null ? "/keys" : `/keys/${editId}`, {
-        method: editId === null ? "POST" : "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      setName("");
-      setEditId(null);
-      await load();
-    } catch (e) {
-      setError("Помилка збереження: " + e.message);
+      setReply(await sendSecureMessage(text));
+      setError("");
+      setText("");
+    } catch (err) {
+      setError("Помилка відправки: " + err.message);
     } finally {
       setBusy(false);
-    }
-  };
-
-  const edit = (k) => {
-    setEditId(k.id);
-    setName(k.name);
-  };
-
-  const cancel = () => {
-    setEditId(null);
-    setName("");
-  };
-
-  const remove = async (id) => {
-    try {
-      await request(`/keys/${id}`, { method: "DELETE" });
-      await load();
-    } catch (e) {
-      setError("Помилка видалення: " + e.message);
+      refresh();
     }
   };
 
   return (
-    <div className="page">
-      <h1>CryptoLab: RSA-ключі</h1>
-      <p className="hint">API: {API}</p>
+    <div className="page wide">
+      <div className="top">
+        <h1>CryptoLab</h1>
+        <div>
+          Користувач: <b>{userName()}</b> <button onClick={logout}>Вийти</button>
+        </div>
+      </div>
       {error && <p className="error">{error}</p>}
 
-      <form onSubmit={save} className="form">
-        <input
-          placeholder="Назва ключа"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <button type="submit" disabled={busy}>
-          {editId === null ? "Згенерувати ключ" : "Зберегти назву"}
-        </button>
-        {editId !== null && (
-          <button type="button" onClick={cancel}>
-            Скасувати
-          </button>
-        )}
+      <form onSubmit={send} className="form">
+        <input placeholder="Повідомлення" value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" disabled={busy || !text}>Надіслати</button>
       </form>
+      {reply && <p>Розшифрована відповідь: <code>{reply}</code></p>}
 
+      <h2>Крипто-сесії <button onClick={refresh}>Оновити</button></h2>
       <table>
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Назва</th>
-            <th>Публічний ключ</th>
-            <th>Дії</th>
-          </tr>
-        </thead>
+        <thead><tr><th>ID</th><th>Стан</th><th>Діє до (локальний час)</th></tr></thead>
         <tbody>
-          {keys.map((k) => (
-            <tr key={k.id}>
-              <td>{k.id}</td>
-              <td>{k.name}</td>
-              <td>
-                <code>{k.publicKey.slice(0, 40)}…</code>
-              </td>
-              <td>
-                <button onClick={() => edit(k)}>Редагувати</button>{" "}
-                <button onClick={() => remove(k.id)}>Видалити</button>
-              </td>
+          {sessions.map((s) => (
+            <tr key={s.id}>
+              <td>{s.id}</td>
+              <td>{s.state}</td>
+              <td>{new Date(s.expiresAt).toLocaleString()}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      {keys.length === 0 && !error && <p className="hint">Ключів немає.</p>}
+      {sessions.length === 0 && <p className="hint">Сесій немає.</p>}
+
+      <ExchangePanel />
     </div>
   );
+}
+
+// Keycloak повертає браузер лише на зареєстрований адрес "/". Тому якщо сторінку відкрито
+// за іншим шляхом (наприклад, /app), запам'ятовуємо його і до ініціалізації переходимо на "/".
+if (window.location.pathname !== "/") {
+  sessionStorage.setItem("returnTo", window.location.pathname);
+  window.history.replaceState(null, "", "/" + window.location.search);
+}
+
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [path, setPath] = useState("/");
+  const [mustLogin, setMustLogin] = useState(false);
+
+  useEffect(() => {
+    initKeycloak()
+      .then((auth) => {
+        const back = sessionStorage.getItem("returnTo");
+        if (back && auth) {
+          // користувач автентифікований: відновлюємо сторінку, яку відкривали
+          sessionStorage.removeItem("returnTo");
+          window.history.replaceState(null, "", back);
+          setPath(back);
+        } else if (back && !auth) {
+          // гість відкрив захищену сторінку напряму: перенаправляємо на форму входу
+          setMustLogin(true);
+          keycloak.login({ redirectUri: window.location.origin + "/" });
+          return;
+        }
+        setAuthenticated(!!auth);
+        setReady(true);
+      })
+      .catch(() => setReady(true));
+  }, []);
+
+  if (!ready || mustLogin) return <div className="page">Завантаження…</div>;
+  return path === "/app" ? <AppPage /> : <PublicPage authenticated={authenticated} />;
 }
